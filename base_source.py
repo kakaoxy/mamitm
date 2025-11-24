@@ -21,18 +21,18 @@ class BaseDataSource(ABC):
             pass
         return floor_str or ""
     
-    def format_timestamp(self, value: Any, format_str: str = '%Y-%m-%d') -> str:
-        """格式化时间戳"""
-        if value is None:
-            return ""
-        
-        try:
-            # 尝试解析毫秒时间戳
-            timestamp_ms = int(value)
-            dt = datetime.fromtimestamp(timestamp_ms / 1000)
-            return dt.strftime(format_str)
-        except (ValueError, TypeError, OSError):
-            logging.warning(f"⚠️ 时间戳解析失败: {value}")
+    def format_timestamp(self, value: Any, format_str: str = '%Y-%m-%d') -> str:
+        """格式化时间戳"""
+        if value is None:
+            return ""
+        
+        try:
+            # 尝试解析毫秒时间戳
+            timestamp_ms = int(value)
+            dt = datetime.fromtimestamp(timestamp_ms / 1000)
+            return dt.strftime(format_str)
+        except (ValueError, TypeError, OSError) as e:
+            logging.warning(f"⚠️ 时间戳解析失败: {value}, 错误: {e}", exc_info=True)
             return str(value) if value else ""
     
     def normalize_boolean_field(self, value: Any, true_values: Set[str] = None, 

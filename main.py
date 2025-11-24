@@ -42,25 +42,25 @@ class MultiChannelHouseDataAddon:
             logging.error(f"CSV文件初始化失败: {e}")
             raise
 
-    def _extract_house_id(self, house: Dict[str, Any], data_source) -> Optional[str]:
-        """提取房源ID"""
-        try:
-            if data_source.get_base_detail_key():
-                base_detail = house.get(data_source.get_base_detail_key(), {})
-            else:
-                base_detail = house
-            
-            field_mapping = data_source.get_field_mapping()
-            house_id_field = field_mapping.get('房源ID')
-            
-            if data_source.get_base_detail_key():
-                house_id = base_detail.get(house_id_field) or house.get(house_id_field)
-            else:
-                house_id = house.get(house_id_field)
-            
-            return str(house_id) if house_id else None
-        except Exception as e:
-            logging.error(f"❌ 提取房源ID失败: {e}")
+    def _extract_house_id(self, house: Dict[str, Any], data_source) -> Optional[str]:
+        """提取房源ID"""
+        try:
+            if data_source.get_base_detail_key():
+                base_detail = house.get(data_source.get_base_detail_key(), {})
+            else:
+                base_detail = house
+            
+            field_mapping = data_source.get_field_mapping()
+            house_id_field = field_mapping.get('房源ID')
+            
+            if data_source.get_base_detail_key():
+                house_id = base_detail.get(house_id_field) or house.get(house_id_field)
+            else:
+                house_id = house.get(house_id_field)
+            
+            return str(house_id) if house_id else None
+        except Exception as e:
+            logging.error(f"❌ 提取房源ID失败: {e}", exc_info=True)
             return None
 
     def _parse_response_data(self, flow: http.HTTPFlow, data_source) -> List[Dict[str, Any]]:
@@ -133,26 +133,6 @@ class MultiChannelHouseDataAddon:
             houses: 房源数据列表
             data_source: 数据源对象
         """
-        def clean_value(value):
-            """清理空值"""
-            if value == "" or (isinstance(value, str) and value.lower() in ("null", "none")):
-                return None
-            return value
-
-        def parse_date(date_str):
-            """将日期字符串转为ISO格式"""
-            if not date_str:
-                return None
-            if isinstance(date_str, datetime):
-                return date_str.strftime("%Y-%m-%dT%H:%M:%S")
-            for fmt in ("%Y.%m.%d", "%Y-%m-%d"):
-                try:
-                    dt = datetime.strptime(str(date_str), fmt)
-                    return dt.strftime("%Y-%m-%dT%H:%M:%S")
-                except ValueError:
-                    continue
-            return None
-
         try:
             records = []
             for house in houses:
@@ -174,90 +154,10 @@ class MultiChannelHouseDataAddon:
                 if not house_id or str(house_id) in self.processed_ids:
                     continue
                 
-                # 构建记录（类似测试脚本的convert_row逻辑）
-                record = {}
-                
-                # 必填字段
-                record["数据源"] = data_source.get_source_name()
-                record["房源ID"] = str(house_id)
-                record["状态"] = clean_value(data_source.extract_field_value(house, base_detail, "状态")) or "在售"
-                record["小区名"] = clean_value(data_source.extract_field_value(house, base_detail, "小区名")) or ""
-                
-                # 室（整数）
-                room_val = clean_value(data_source.extract_field_value(house, base_detail, "室"))
-                try:
-                    record["室"] = int(float(room_val)) if room_val else 0
-                except (ValueError, TypeError):
-                    record["室"] = 0
-                
-                record["朝向"] = clean_value(data_source.extract_field_value(house, base_detail, "朝向")) or ""
-                record["楼层"] = clean_value(data_source.extract_field_value(house, base_detail, "楼层")) or ""
-                
-                # 面积（浮点数）
-                area_val = clean_value(data_source.extract_field_value(house, base_detail, "面积"))
-                try:
-                    record["面积"] = float(area_val) if area_val else 0.0
-                except (ValueError, TypeError):
-                    record["面积"] = 0.0
-                
-                # 可选字段（仅当非空时添加）
-                optional_fields = [
-                    "厅", "卫", "套内面积", "物业类型", "建筑年代", "建筑结构",
-                    "装修情况", "电梯", "产权性质", "产权年限", "上次交易", "供暖方式",
-                    "房源描述", "城市ID", "行政区", "商圈"
-                ]
-                
-                for field in optional_fields:
-                    val = clean_value(data_source.extract_field_value(house, base_detail, field))
-                    if val is not None:
-                        # 特殊处理：电梯字段转布尔
-                        if field == "电梯":
-                            record[field] = str(val).lower() in ("是", "true", "1", "yes", "有")
-                        # 整数字段
-                        elif field in ("厅", "卫", "建筑年代", "产权年限", "城市ID"):
-                            try:
-                                record[field] = int(float(val))
-                            except (ValueError, TypeError):
-                                pass  # 忽略转换失败的
-                        # 浮点数字段
-                        elif field in ("套内面积", "挂牌价", "成交价"):
-                            try:
-                                record[field] = float(val)
-                            except (ValueError, TypeError):
-                                pass  # 忽略转换失败的
-                        else:
-                            record[field] = str(val)
-                
-                # 状态相关字段
-                status = record["状态"]
-                if status == "在售":
-                    price = clean_value(data_source.extract_field_value(house, base_detail, "挂牌价"))
-                    if price:
-                        try:
-                            record["挂牌价"] = float(price)
-                        except (ValueError, TypeError):
-                            pass
-                    
-                    listed_time = clean_value(data_source.extract_field_value(house, base_detail, "上架时间"))
-                    if listed_time:
-                        parsed_date = parse_date(listed_time)
-                        if parsed_date:
-                            record["上架时间"] = parsed_date
-                elif status == "成交":
-                    deal_price = clean_value(data_source.extract_field_value(house, base_detail, "成交价"))
-                    if deal_price:
-                        try:
-                            record["成交价"] = float(deal_price)
-                        except (ValueError, TypeError):
-                            pass
-                    
-                    deal_time = clean_value(data_source.extract_field_value(house, base_detail, "成交时间"))
-                    if deal_time:
-                        parsed_date = parse_date(deal_time)
-                        if parsed_date:
-                            record["成交时间"] = parsed_date
-                
-                records.append(record)
+                # 构建记录
+                record = self._build_record(house, base_detail, data_source, house_id)
+                if record:
+                    records.append(record)
             
             if not records:
                 logging.info("📭 没有需要推送的新记录")
@@ -275,6 +175,134 @@ class MultiChannelHouseDataAddon:
                 
         except Exception as e:
             logging.exception(f"❌ 推送数据时发生错误: {e}")
+
+    def _build_record(self, house: Dict[str, Any], base_detail: Dict[str, Any], 
+                     data_source, house_id: str) -> Dict[str, Any]:
+        """
+        构建单个房源记录
+        
+        Args:
+            house: 房源数据
+            base_detail: 基础详情
+            data_source: 数据源对象
+            house_id: 房源ID
+            
+        Returns:
+            构建的记录字典，如果构建失败则返回None
+        """
+        record = {}
+        
+        # 必填字段
+        record["数据源"] = data_source.get_source_name()
+        record["房源ID"] = str(house_id)
+        record["状态"] = self._clean_value(data_source.extract_field_value(house, base_detail, "状态")) or "在售"
+        record["小区名"] = self._clean_value(data_source.extract_field_value(house, base_detail, "小区名")) or ""
+        
+        # 室（整数）
+        room_val = self._clean_value(data_source.extract_field_value(house, base_detail, "室"))
+        try:
+            record["室"] = int(float(room_val)) if room_val else 0
+        except (ValueError, TypeError):
+            record["室"] = 0
+        
+        record["朝向"] = self._clean_value(data_source.extract_field_value(house, base_detail, "朝向")) or ""
+        record["楼层"] = self._clean_value(data_source.extract_field_value(house, base_detail, "楼层")) or ""
+        
+        # 面积（浮点数）
+        area_val = self._clean_value(data_source.extract_field_value(house, base_detail, "面积"))
+        try:
+            record["面积"] = float(area_val) if area_val else 0.0
+        except (ValueError, TypeError):
+            record["面积"] = 0.0
+        
+        # 添加可选字段
+        self._add_optional_fields(record, house, base_detail, data_source)
+        
+        # 处理状态相关字段
+        self._handle_status_specific_fields(record, house, base_detail, data_source)
+        
+        return record
+
+    def _add_optional_fields(self, record: Dict[str, Any], house: Dict[str, Any], 
+                           base_detail: Dict[str, Any], data_source) -> None:
+        """添加可选字段"""
+        optional_fields = [
+            "厅", "卫", "套内面积", "物业类型", "建筑年代", "建筑结构",
+            "装修情况", "电梯", "产权性质", "产权年限", "上次交易", "供暖方式",
+            "房源描述", "城市ID", "行政区", "商圈"
+        ]
+        
+        for field in optional_fields:
+            val = self._clean_value(data_source.extract_field_value(house, base_detail, field))
+            if val is not None:
+                # 特殊处理：电梯字段转布尔
+                if field == "电梯":
+                    record[field] = str(val).lower() in ("是", "true", "1", "yes", "有")
+                # 整数字段
+                elif field in ("厅", "卫", "建筑年代", "产权年限", "城市ID"):
+                    try:
+                        record[field] = int(float(val))
+                    except (ValueError, TypeError):
+                        pass  # 忽略转换失败的
+                # 浮点数字段
+                elif field in ("套内面积", "挂牌价", "成交价"):
+                    try:
+                        record[field] = float(val)
+                    except (ValueError, TypeError):
+                        pass  # 忽略转换失败的
+                else:
+                    record[field] = str(val)
+
+    def _handle_status_specific_fields(self, record: Dict[str, Any], house: Dict[str, Any], 
+                                     base_detail: Dict[str, Any], data_source) -> None:
+        """处理状态相关字段"""
+        status = record["状态"]
+        if status == "在售":
+            price = self._clean_value(data_source.extract_field_value(house, base_detail, "挂牌价"))
+            if price:
+                try:
+                    record["挂牌价"] = float(price)
+                except (ValueError, TypeError):
+                    pass
+            
+            listed_time = self._clean_value(data_source.extract_field_value(house, base_detail, "上架时间"))
+            if listed_time:
+                parsed_date = self._parse_date(listed_time)
+                if parsed_date:
+                    record["上架时间"] = parsed_date
+        elif status == "成交":
+            deal_price = self._clean_value(data_source.extract_field_value(house, base_detail, "成交价"))
+            if deal_price:
+                try:
+                    record["成交价"] = float(deal_price)
+                except (ValueError, TypeError):
+                    pass
+            
+            deal_time = self._clean_value(data_source.extract_field_value(house, base_detail, "成交时间"))
+            if deal_time:
+                parsed_date = self._parse_date(deal_time)
+                if parsed_date:
+                    record["成交时间"] = parsed_date
+
+    def _clean_value(self, value):
+        """清理空值"""
+        if value == "" or (isinstance(value, str) and value.lower() in ("null", "none")):
+            return None
+        return value
+
+    def _parse_date(self, date_str):
+        """将日期字符串转为ISO格式"""
+        if not date_str:
+            return None
+        if isinstance(date_str, datetime):
+            return date_str.strftime("%Y-%m-%dT%H:%M:%S")
+        for fmt in ("%Y.%m.%d", "%Y-%m-%d"):
+            try:
+                dt = datetime.strptime(str(date_str), fmt)
+                return dt.strftime("%Y-%m-%dT%H:%M:%S")
+            except ValueError:
+                continue
+        return None
 
     def _push_new_records(self, rows: List[List[str]]) -> None:
         """

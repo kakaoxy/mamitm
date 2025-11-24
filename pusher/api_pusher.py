@@ -131,26 +131,26 @@ class ApiPusher:
             logger.exception(f"💥 解析响应JSON失败: {e}")
             return self._create_all_failed_result(total, [], f"响应解析失败: {str(e)}")
 
-    def _parse_error_response(self, response: requests.Response, total: int, records: List[Dict[str, Any]]) -> PushResult:
-        """
-        解析错误响应
-        
-        Args:
-            response: HTTP响应
-            total: 总记录数
-            records: 原始记录
-            
-        Returns:
-            PushResult
-        """
-        error_msg = f"HTTP {response.status_code}"
-        try:
-            error_detail = response.json().get("error", {}).get("message", response.text)
-            error_msg += f": {error_detail}"
-        except:
-            error_msg += f": {response.text}"
-        
-        logger.error(f"❌ 推送失败: {error_msg}")
+    def _parse_error_response(self, response: requests.Response, total: int, records: List[Dict[str, Any]]) -> PushResult:
+        """
+        解析错误响应
+        
+        Args:
+            response: HTTP响应
+            total: 总记录数
+            records: 原始记录
+            
+        Returns:
+            PushResult
+        """
+        error_msg = f"HTTP {response.status_code}"
+        try:
+            error_detail = response.json().get("error", {}).get("message", response.text)
+            error_msg += f": {error_detail}"
+        except Exception:
+            error_msg += f": {response.text}"
+        
+        logger.error(f"❌ 推送失败: {error_msg}")
         return self._create_all_failed_result(total, records, error_msg)
 
     def _create_all_failed_result(self, total: int, records: List[Dict[str, Any]], reason: str) -> PushResult:

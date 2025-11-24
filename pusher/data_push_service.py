@@ -97,12 +97,16 @@ class DataPushService:
         
         logger.info(f"📖 正在读取CSV文件: {csv_file_path}")
         
-        with path.open('r', encoding='utf-8-sig') as file:
-            reader = csv.DictReader(file)
-            for row in reader:
-                record = self._convert_csv_row_to_api_format(row)
-                if record:
-                    records.append(record)
+        try:
+            with path.open('r', encoding='utf-8-sig') as file:
+                reader = csv.DictReader(file)
+                for row in reader:
+                    record = self._convert_csv_row_to_api_format(row)
+                    if record:
+                        records.append(record)
+        except Exception as e:
+            logger.error(f"❌ 读取CSV文件失败: {csv_file_path}, 错误: {e}", exc_info=True)
+            return []
         
         logger.info(f"📊 成功转换 {len(records)} 条记录")
         return records
@@ -121,77 +125,97 @@ class DataPushService:
             # 清理空值
             cleaned_row = {k: self._clean_value(v) for k, v in row.items()}
             
-            # 基础必填字段验证
-            required_fields = ['数据源', '房源ID', '状态', '小区名', '室', '朝向', '楼层', '面积']
-            for field in required_fields:
-                if not cleaned_row.get(field):
-                    logger.warning(f"⚠️  记录缺少必填字段 '{field}': {cleaned_row.get('房源ID', '未知ID')}")
-                    return None
-
-            # 状态特定必填字段验证
-            status = cleaned_row.get('状态', '')
-            if status == '在售':
-                if not cleaned_row.get('挂牌价') or not cleaned_row.get('上架时间'):
-                    logger.warning(f"⚠️  在售记录缺少必填字段: {cleaned_row.get('房源ID', '未知ID')}")
-                    return None
-            elif status == '成交':
-                if not cleaned_row.get('成交价') or not cleaned_row.get('成交时间'):
-                    logger.warning(f"⚠️  成交记录缺少必填字段: {cleaned_row.get('房源ID', '未知ID')}")
-                    return None
-            else:
-                logger.warning(f"⚠️  未知的状态 '{status}': {cleaned_row.get('房源ID', '未知ID')}")
+            # 验证必填字段
+            if not self._validate_required_fields(cleaned_row):
                 return None
-
-            # 构建API记录（必填字段）
-            record = {
-                '数据源': cleaned_row['数据源'],
-                '房源ID': cleaned_row['房源ID'],
-                '状态': status,
-                '小区名': cleaned_row['小区名'],
-                '室': self._parse_int(cleaned_row['室']),
-                '朝向': cleaned_row['朝向'],
-                '楼层': cleaned_row['楼层'],
-                '面积': self._parse_float(cleaned_row['面积']),
-            }
-
-            # 添加可选字段（只添加非空值）
-            self._add_optional_field(record, '厅', cleaned_row.get('厅'), 'int')
-            self._add_optional_field(record, '卫', cleaned_row.get('卫'), 'int')
-            self._add_optional_field(record, '套内面积', cleaned_row.get('套内面积'), 'float')
-            self._add_optional_field(record, '物业类型', cleaned_row.get('物业类型'), 'str')
-            self._add_optional_field(record, '建筑年代', cleaned_row.get('建筑年代'), 'int')
-            self._add_optional_field(record, '建筑结构', cleaned_row.get('建筑结构'), 'str')
-            self._add_optional_field(record, '装修情况', cleaned_row.get('装修情况'), 'str')
-            self._add_optional_field(record, '产权性质', cleaned_row.get('产权性质'), 'str')
-            self._add_optional_field(record, '产权年限', cleaned_row.get('产权年限'), 'int')
-            self._add_optional_field(record, '上次交易', cleaned_row.get('上次交易'), 'str')
-            self._add_optional_field(record, '供暖方式', cleaned_row.get('供暖方式'), 'str')
-            self._add_optional_field(record, '房源描述', cleaned_row.get('房源描述'), 'str')
-            self._add_optional_field(record, '城市ID', cleaned_row.get('城市ID'), 'int')
-            self._add_optional_field(record, '行政区', cleaned_row.get('行政区'), 'str')
-            self._add_optional_field(record, '商圈', cleaned_row.get('商圈'), 'str')
             
-            # 特殊处理电梯字段（转为布尔值）
-            elevator_value = cleaned_row.get('电梯')
-            if elevator_value is not None and elevator_value != '':
-                record['电梯'] = self._parse_elevator_boolean(elevator_value)
-
-            # 状态特定字段
-            if status == '在售':
-                record['挂牌价'] = self._parse_float(cleaned_row['挂牌价'])
-                record['上架时间'] = self._format_datetime(cleaned_row['上架时间'])
-            else:  # 成交
-                record['成交价'] = self._parse_float(cleaned_row['成交价'])
-                record['成交时间'] = self._format_datetime(cleaned_row['成交时间'])
-                # 成交记录也可能有上架时间
-                if cleaned_row.get('上架时间'):
-                    record['上架时间'] = self._format_datetime(cleaned_row['上架时间'])
-
+            # 获取并验证状态
+            status = cleaned_row.get('状态', '')
+            if not self._validate_status_fields(cleaned_row, status):
+                return None
+            
+            # 构建API记录
+            record = self._build_basic_record(cleaned_row, status)
+            
+            # 添加可选字段
+            self._add_optional_fields_to_record(record, cleaned_row)
+            
+            # 添加状态特定字段
+            self._add_status_specific_fields(record, cleaned_row, status)
+            
             return record
 
         except Exception as e:
             logger.warning(f"⚠️  转换CSV行失败: {e}, 数据: {row.get('房源ID', '未知ID')}")
             return None
+
+    def _validate_required_fields(self, cleaned_row: Dict[str, Any]) -> bool:
+        """验证基础必填字段"""
+        required_fields = ['数据源', '房源ID', '状态', '小区名', '室', '朝向', '楼层', '面积']
+        for field in required_fields:
+            if not cleaned_row.get(field):
+                logger.warning(f"⚠️  记录缺少必填字段 '{field}': {cleaned_row.get('房源ID', '未知ID')}")
+                return False
+        return True
+
+    def _validate_status_fields(self, cleaned_row: Dict[str, Any], status: str) -> bool:
+        """验证状态特定的必填字段"""
+        if status == '在售':
+            if not cleaned_row.get('挂牌价') or not cleaned_row.get('上架时间'):
+                logger.warning(f"⚠️  在售记录缺少必填字段: {cleaned_row.get('房源ID', '未知ID')}")
+                return False
+        elif status == '成交':
+            if not cleaned_row.get('成交价') or not cleaned_row.get('成交时间'):
+                logger.warning(f"⚠️  成交记录缺少必填字段: {cleaned_row.get('房源ID', '未知ID')}")
+                return False
+        else:
+            logger.warning(f"⚠️  未知的状态 '{status}': {cleaned_row.get('房源ID', '未知ID')}")
+            return False
+        return True
+
+    def _build_basic_record(self, cleaned_row: Dict[str, Any], status: str) -> Dict[str, Any]:
+        """构建API记录的基础字段"""
+        return {
+            '数据源': cleaned_row['数据源'],
+            '房源ID': cleaned_row['房源ID'],
+            '状态': status,
+            '小区名': cleaned_row['小区名'],
+            '室': self._parse_int(cleaned_row['室']),
+            '朝向': cleaned_row['朝向'],
+            '楼层': cleaned_row['楼层'],
+            '面积': self._parse_float(cleaned_row['面积']),
+        }
+
+    def _add_optional_fields_to_record(self, record: Dict[str, Any], cleaned_row: Dict[str, Any]) -> None:
+        """向记录中添加可选字段"""
+        optional_fields_config = [
+            ('厅', 'int'), ('卫', 'int'), ('套内面积', 'float'), ('物业类型', 'str'),
+            ('建筑年代', 'int'), ('建筑结构', 'str'), ('装修情况', 'str'), ('产权性质', 'str'),
+            ('产权年限', 'int'), ('上次交易', 'str'), ('供暖方式', 'str'), ('房源描述', 'str'),
+            ('城市ID', 'int'), ('行政区', 'str'), ('商圈', 'str')
+        ]
+        
+        for field, field_type in optional_fields_config:
+            value = cleaned_row.get(field)
+            if value is not None:
+                self._add_optional_field(record, field, value, field_type)
+        
+        # 特殊处理电梯字段（转为布尔值）
+        elevator_value = cleaned_row.get('电梯')
+        if elevator_value is not None and elevator_value != '':
+            record['电梯'] = self._parse_elevator_boolean(elevator_value)
+
+    def _add_status_specific_fields(self, record: Dict[str, Any], cleaned_row: Dict[str, Any], status: str) -> None:
+        """添加状态特定字段"""
+        if status == '在售':
+            record['挂牌价'] = self._parse_float(cleaned_row['挂牌价'])
+            record['上架时间'] = self._format_datetime(cleaned_row['上架时间'])
+        elif status == '成交':
+            record['成交价'] = self._parse_float(cleaned_row['成交价'])
+            record['成交时间'] = self._format_datetime(cleaned_row['成交时间'])
+            # 成交记录也可能有上架时间
+            if cleaned_row.get('上架时间'):
+                record['上架时间'] = self._format_datetime(cleaned_row['上架时间'])
     
     def _push_in_batches(self, records: List[Dict[str, Any]]) -> PushResult:
         """
