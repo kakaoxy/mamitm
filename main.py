@@ -12,7 +12,7 @@ DEFAULT_HEADERS = [
     '楼层', '面积', '套内面积', '挂牌价', '上架时间', '成交价',
     '成交时间', '物业类型', '建筑年代', '建筑结构', '装修情况',
     '电梯', '产权性质', '产权年限', '上次交易', '供暖方式',
-    '房源描述', '城市ID', '行政区', '商圈', '抓取时间'
+    '房源描述', '城市ID', '行政区', '商圈'
 ]
 
 DEFAULT_FIELD_MAPPING = {
@@ -24,7 +24,7 @@ DEFAULT_FIELD_MAPPING = {
     '朝向': 'heading',
     '面积': 'buildarea',
     '挂牌价': 'price',
-    '上架时间': 'gptime',
+    '上架时间': 'firstuptime',
     '物业类型': 'housetype',
     '建筑年代': 'buildyear',
     '建筑结构': 'floortype',
@@ -66,9 +66,43 @@ def extract_field_value(house: Dict, base_detail: Dict, header: str,
             base_detail.get('houseallfloor'),
             base_detail.get('floorStr')
         )
+    
+    if header == '上架时间':  # ←←← 新增特殊处理
+        field_name = field_mapping.get(header)
+        value = base_detail.get(field_name)
+        if value is None:
+            value = house.get(field_name)
+        if value not in (None, ""):
+            try:
+                # 假设是毫秒时间戳（字符串或数字）
+                timestamp_ms = int(value)
+                dt = datetime.fromtimestamp(timestamp_ms / 1000)
+                return dt.strftime('%Y-%m-%d')
+            except (ValueError, TypeError, OSError):
+                logging.warning(f"⚠️ 上架时间时间戳解析失败: {value}")
+                return ""
+        return ""
+    
+    # ====== 新增：电梯字段处理 ======
+    if header == '电梯':
+        field_name = field_mapping.get(header)
+        value = base_detail.get(field_name)
+        if value is None:
+            value = house.get(field_name, "")
+        
+        # 标准化判断：哪些值代表“有”
+        if str(value).strip() in {"有", "是", "1", "true", "True", "TRUE", "Y", "y"}:
+            return "TRUE"
+        elif str(value).strip() in {"无", "否", "0", "false", "False", "FALSE", "N", "n", ""}:
+            return "FALSE"
+        else:
+            # 如果遇到未知值，可选择记录警告并默认为 FALSE 或保留原值
+            logging.warning(f"⚠️ 电梯字段出现未知值: '{value}'，默认设为 FALSE")
+            return "FALSE"
+        
 
-    if header == '抓取时间':
-        return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    # if header == '抓取时间':
+    #     return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
     if header in field_mapping:
         field_name = field_mapping[header]
