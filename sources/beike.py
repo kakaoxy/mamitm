@@ -1,123 +1,120 @@
 # sources/beike.py
+
 from typing import List, Dict, Any
 from base_source import BaseDataSource
+import logging
 
 
 class BeikeDataSource(BaseDataSource):
-    """贝壳数据源实现"""
-    
+    """贝壳（微信小程序）数据源实现 —— 严格按用户提供的字段映射"""
+
     def get_source_name(self) -> str:
         return "贝壳"
-    
+
     def extract_houses(self, data: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """从贝壳响应中提取房源列表"""
-        # 贝壳API的典型结构
-        result = data.get("data", {})
-        if "list" in result:
-            return result["list"]
-        elif "ershoufang" in result and "list" in result["ershoufang"]:
-            return result["ershoufang"]["list"]
-        elif "data" in result and "list" in result["data"]:
-            return result["data"]["list"]
-        else:
-            # 尝试直接从data获取列表
-            if isinstance(result, list):
-                return result
-            # 尝试从更深层结构获取
-            for key in ["list", "house_list", "data_list", "houseInfoList"]:
-                if key in result:
-                    return result[key]
-        return []
-    
+        """从贝壳响应中提取 data.list 下的房源列表"""
+        try:
+            # 路径: data → list
+            house_list = data.get("data", {}).get("list", [])
+            if not isinstance(house_list, list):
+                return []
+            return house_list
+        except Exception as e:
+            logging.error(f"解析房源列表时出错: {e}")
+            return []
+
     def get_field_mapping(self) -> Dict[str, str]:
+        """
+        返回字段映射关系，主要用于获取房源ID。
+        其他字段通过硬编码方式在 extract_field_value 中处理。
+        """
         return {
-            '房源ID': 'house_code',  # 或者 'id', 'houseId'
-            '小区名': 'xiaoqu_name',
-            '室': 'room_count',
-            '厅': 'parlor_count', 
-            '卫': 'toilet_count',
-            '朝向': 'orientation',
-            '面积': 'area',
-            '挂牌价': 'price',
-            '上架时间': 'publish_time',  # 或者 'publishTime'
-            '物业类型': 'house_type',
-            '建筑年代': 'build_year',
-            '建筑结构': 'build_structure',
-            '装修情况': 'decoration',
-            '电梯': 'has_elevator',
-            '产权性质': 'property_right',
-            '行政区': 'district_name',
-            '商圈': 'bizcircle_name'
+            '房源ID': 'house_code',   # 明确指定房源ID对应的字段名
         }
-    
+
     def get_base_detail_key(self) -> str:
-        return ""  # 贝壳数据通常直接在房屋对象中
-    
+        return ""  # 所有字段均在 house 对象内
+
     def get_target_paths(self) -> List[str]:
         return [
-            "/ershoufang/search", 
-            "/api/house/list",
-            "/ershoufang/v2/search",
-            "/house/ershoufang/search",
-            "/ershoufang/search/list"
+            "/es/ershou-xcx/ershoufang/search"
         ]
-    
+
+    def _safe_get_nested(self, obj: Dict, path: str, default=None):
+        """
+        安全获取嵌套字段，支持 a/b/c 或 a.b.c 格式
+        """
+        keys = path.replace('/', '.').split('.')
+        for key in keys:
+            if isinstance(obj, dict) and key in obj:
+                obj = obj[key]
+            else:
+                return default
+        return obj
+
     def extract_field_value(self, house: Dict, base_detail: Dict, header: str) -> str:
+        # 固定字段
         if header == '数据源':
             return self.get_source_name()
-        
         if header == '状态':
             return "在售"
-        
-        if header in self.get_field_mapping():
-            field_name = self.get_field_mapping()[header]
-            # 尝试多个可能的字段名
-            possible_fields = [field_name]
-            if field_name == 'house_code':
-                possible_fields.extend(['id', 'houseId', 'house_code'])
-            elif field_name == 'xiaoqu_name':
-                possible_fields.extend(['xiaoqu', 'community_name', 'communityName'])
-            elif field_name == 'room_count':
-                possible_fields.extend(['bedroom_count', 'bedroomNum', 'bedrooms'])
-            elif field_name == 'parlor_count':
-                possible_fields.extend(['livingroom_count', 'livingroomNum', 'livingRooms'])
-            elif field_name == 'toilet_count':
-                possible_fields.extend(['bathroom_count', 'bathroomNum', 'bathrooms'])
-            elif field_name == 'area':
-                possible_fields.extend(['build_area', 'house_area', 'area_size'])
-            elif field_name == 'publish_time':
-                possible_fields.extend(['publishTime', 'publish_date', 'create_time'])
-            elif field_name == 'has_elevator':
-                possible_fields.extend(['elevator', 'is_elevator', 'elevatorInfo'])
-            
-            # 按优先级查找字段值
-            value = None
-            for field in possible_fields:
-                if field in house:
-                    value = house[field]
-                    break
-                if field in base_detail:
-                    value = base_detail[field]
-                    break
-            
-            if value is not None:
-                # 特殊处理时间字段
-                if header == '上架时间':
-                    return self.format_timestamp(value)
-                # 特殊处理电梯字段
-                elif header == '电梯':
-                    return self.normalize_boolean_field(value)
-                else:
-                    return str(value) if value not in (None, "") else ""
-        
-        # 处理楼层信息
-        if header == '楼层':
-            floor_info = house.get('floor_info', {})
-            building_floor = floor_info.get('current_floor') or house.get('floor_no') or house.get('floor')
-            total_floor = floor_info.get('total_floor') or house.get('total_floor_num') or house.get('totalFloor')
-            floor_str = house.get('floor_desc') or f"{building_floor}/{total_floor}" if building_floor and total_floor else ""
-            return self.format_floor(str(building_floor) if building_floor else None, 
-                                   str(total_floor) if total_floor else None, 
-                                   floor_str)
-        
-        return ""
+        if header == '卫':
+            return "1"  # 默认1卫
+
+        # 动态字段：按您提供的路径提取
+        value = None
+
+        if header == '房源ID':
+            value = house.get("house_code")
+        elif header == '小区名':
+            value = house.get("resblock_name")
+        elif header == '室':
+            value = house.get("frame_bedroom_num")
+        elif header == '厅':
+            value = house.get("frame_hall_num")
+        elif header == '朝向':
+            value = house.get("orientation")
+        elif header == '面积':
+            value = house.get("house_area")
+        elif header == '挂牌价':
+            value = house.get("list_price")
+        elif header == '上架时间':
+            timestamp_str = house.get("list_time")
+            if timestamp_str:
+                # 假设是 "2025.10.08" 这种格式
+                return timestamp_str
+            return ""
+        elif header == '物业类型':
+            value = house.get("house_type")
+        elif header == '建筑结构':
+            explain_infos = house.get("explainInfos", {})
+            building_type_info = explain_infos.get("building_type", {})
+            value = building_type_info.get("title")
+        elif header == '房源描述':
+            value = house.get("title")
+        elif header == '行政区':
+            value = house.get("district_name")
+        elif header == '商圈':
+            value = house.get("businessDistrict")
+
+        # 楼层：拼接 floor_level / floor_total
+        elif header == '楼层':
+            floor_level = house.get("floor_level")
+            floor_total = house.get("floor_total")
+            if floor_level is not None and floor_total is not None:
+                value = f"{floor_level}/{floor_total}"
+            else:
+                value = ""
+
+        # 其他字段（套内面积、成交价等）未提供，留空
+        else:
+            value = ""
+
+        # 统一处理 None 和空值
+        if value is None or value == "":
+            return ""
+        return str(value).strip()
+
+
+# 示例日志记录配置（根据需要调整）
+logging.basicConfig(level=logging.INFO)

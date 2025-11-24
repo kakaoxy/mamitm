@@ -31,11 +31,14 @@ def transform_house_records(houses: List[Dict[str, Any]],
 
     for house in houses:
         # 根据数据源类型决定如何获取基础详情
+        # logging.info(f"  示例房源keys: {list(house.keys())}")
+        # logging.info(f"  示例 house_code: {repr(house.get('house_code'))}")
         if data_source.get_base_detail_key():
             base_detail = house.get(data_source.get_base_detail_key(), {})
         else:
             base_detail = house  # 直接使用房屋对象作为基础详情
         
+
         # 获取房源ID
         field_mapping = data_source.get_field_mapping()
         house_id_field = field_mapping.get('房源ID')
