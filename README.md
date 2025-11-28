@@ -1,0 +1,1 @@
+uv run mitmdump -s main.py --listen-port 8080 --mode upstream:http://127.0.0.1:7897

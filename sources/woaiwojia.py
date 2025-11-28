@@ -79,4 +79,12 @@ class WoaiwojiaDataSource(BaseDataSource):
                 value = house.get(field_name, "")
             return str(value) if value not in (None, "") else ""
         
+        # 处理图片链接字段
+        if header == '图片链接':
+            # 从 BaseDetail/imgs 获取图片链接
+            imgs = base_detail.get("imgs", [])
+            if isinstance(imgs, list) and imgs:
+                return imgs
+            return ""
+        
         return ""

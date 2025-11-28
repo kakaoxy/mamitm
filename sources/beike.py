@@ -96,6 +96,13 @@ class BeikeDataSource(BaseDataSource):
             value = house.get("district_name")
         elif header == '商圈':
             value = house.get("businessDistrict")
+        elif header == '图片链接':
+            # 从 picture_uri_list 获取图片链接列表
+            picture_uri_list = house.get("picture_uri_list", [])
+            if isinstance(picture_uri_list, list) and picture_uri_list:
+                # 返回图片URL列表
+                return picture_uri_list
+            return ""
 
         # 楼层：拼接 floor_level / floor_total
         elif header == '楼层':

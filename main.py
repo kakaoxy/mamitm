@@ -42,25 +42,44 @@ class MultiChannelHouseDataAddon:
             logging.error(f"CSV文件初始化失败: {e}")
             raise
 
-    def _extract_house_id(self, house: Dict[str, Any], data_source) -> Optional[str]:
-        """提取房源ID"""
-        try:
-            if data_source.get_base_detail_key():
-                base_detail = house.get(data_source.get_base_detail_key(), {})
-            else:
-                base_detail = house
-            
-            field_mapping = data_source.get_field_mapping()
-            house_id_field = field_mapping.get('房源ID')
-            
-            if data_source.get_base_detail_key():
-                house_id = base_detail.get(house_id_field) or house.get(house_id_field)
-            else:
-                house_id = house.get(house_id_field)
-            
-            return str(house_id) if house_id else None
-        except Exception as e:
-            logging.error(f"❌ 提取房源ID失败: {e}", exc_info=True)
+    def _extract_house_id(self, house: Dict[str, Any], data_source) -> Optional[str]:
+
+        """提取房源ID"""
+
+        try:
+
+            if data_source.get_base_detail_key():
+
+                base_detail = house.get(data_source.get_base_detail_key(), {})
+
+            else:
+
+                base_detail = house
+
+            
+
+            field_mapping = data_source.get_field_mapping()
+
+            house_id_field = field_mapping.get('房源ID')
+
+            
+
+            if data_source.get_base_detail_key():
+
+                house_id = base_detail.get(house_id_field) or house.get(house_id_field)
+
+            else:
+
+                house_id = house.get(house_id_field)
+
+            
+
+            return str(house_id) if house_id else None
+
+        except Exception as e:
+
+            logging.error(f"❌ 提取房源ID失败: {e}", exc_info=True)
+
             return None
 
     def _parse_response_data(self, flow: http.HTTPFlow, data_source) -> List[Dict[str, Any]]:
@@ -223,20 +242,26 @@ class MultiChannelHouseDataAddon:
         
         return record
 
-    def _add_optional_fields(self, record: Dict[str, Any], house: Dict[str, Any], 
+    def _add_optional_fields(self, record: Dict[str, Any], house: Dict[str, Any],
                            base_detail: Dict[str, Any], data_source) -> None:
         """添加可选字段"""
         optional_fields = [
             "厅", "卫", "套内面积", "物业类型", "建筑年代", "建筑结构",
             "装修情况", "电梯", "产权性质", "产权年限", "上次交易", "供暖方式",
-            "房源描述", "城市ID", "行政区", "商圈"
+            "房源描述", "城市ID", "行政区", "商圈", "图片链接"
         ]
         
         for field in optional_fields:
-            val = self._clean_value(data_source.extract_field_value(house, base_detail, field))
-            if val is not None:
+            val = data_source.extract_field_value(house, base_detail, field)
+            if val is not None and val != "":
+                # 特殊处理：图片链接字段（可能是列表）
+                if field == "图片链接":
+                    if isinstance(val, list):
+                        record[field] = val  # 保持列表格式
+                    else:
+                        record[field] = str(val)
                 # 特殊处理：电梯字段转布尔
-                if field == "电梯":
+                elif field == "电梯":
                     record[field] = str(val).lower() in ("是", "true", "1", "yes", "有")
                 # 整数字段
                 elif field in ("厅", "卫", "建筑年代", "产权年限", "城市ID"):
