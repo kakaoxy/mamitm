@@ -1,12 +1,12 @@
 # main.py
 import logging
-from pathlib import Path
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Set
 from mitmproxy import http
 from data_source_manager import DataSourceManager
-from utils import write_to_csv_file, transform_house_records, DEFAULT_HEADERS
+from utils import write_to_csv_file, DEFAULT_HEADERS
 from pusher.data_push_service import DataPushService
+from services.house_service import HouseService
 
 logging.basicConfig(
     level=logging.INFO,
@@ -23,6 +23,7 @@ class MultiChannelHouseDataAddon:
         self.processed_ids: Set[str] = set()
         self.data_source_manager = DataSourceManager()
         self.push_service = DataPushService(api_url=api_url, enabled=enable_push)
+        self.house_service = HouseService(self.headers)
         self._init_csv_file()
 
         logging.info(f"✅ 多渠道房源数据抓取插件已启动")
@@ -36,51 +37,10 @@ class MultiChannelHouseDataAddon:
 
     def _init_csv_file(self) -> None:
         try:
-            from utils import write_to_csv_file
             write_to_csv_file([], self.csv_file_path, self.headers, mode='w')
         except Exception as e:
             logging.error(f"CSV文件初始化失败: {e}")
             raise
-
-    def _extract_house_id(self, house: Dict[str, Any], data_source) -> Optional[str]:
-
-        """提取房源ID"""
-
-        try:
-
-            if data_source.get_base_detail_key():
-
-                base_detail = house.get(data_source.get_base_detail_key(), {})
-
-            else:
-
-                base_detail = house
-
-            
-
-            field_mapping = data_source.get_field_mapping()
-
-            house_id_field = field_mapping.get('房源ID')
-
-            
-
-            if data_source.get_base_detail_key():
-
-                house_id = base_detail.get(house_id_field) or house.get(house_id_field)
-
-            else:
-
-                house_id = house.get(house_id_field)
-
-            
-
-            return str(house_id) if house_id else None
-
-        except Exception as e:
-
-            logging.error(f"❌ 提取房源ID失败: {e}", exc_info=True)
-
-            return None
 
     def _parse_response_data(self, flow: http.HTTPFlow, data_source) -> List[Dict[str, Any]]:
         try:
@@ -111,239 +71,36 @@ class MultiChannelHouseDataAddon:
             if not houses:
                 return
 
-            # 先找出真正的新房源（基于当前已处理的ID）
-            new_houses = []
-            for house in houses:
-                house_id = self._extract_house_id(house, data_source)
-                if house_id and str(house_id) not in self.processed_ids:
-                    new_houses.append(house)
+            # Process houses using HouseService
+            new_records, new_rows, new_count = self.house_service.process_houses(
+                houses, data_source, self.processed_ids
+            )
 
-            if not new_houses:
+            if not new_records:
                 logging.info(f"⚠️  {len(houses)} 条数据均已存在，无新增")
                 return
 
-            logging.info(f"📦 新房源 {len(new_houses)} 条，准备推送和保存...")
+            logging.info(f"📦 新房源 {len(new_records)} 条，准备推送和保存...")
             
-            # 先推送（在更新processed_ids之前）
+            # Push to API
             if self.push_service.enabled:
-                self._push_new_records_direct(new_houses, data_source)
+                self._push_records(new_records)
             
-            # 再转换并保存（这会更新processed_ids）
-            rows, new_count = transform_house_records(
-                new_houses,
-                self.headers,
-                data_source,
-                self.processed_ids
-            )
-
-            # 保存到CSV（备份）
-            write_to_csv_file(rows, self.csv_file_path, self.headers, mode='a')
+            # Save to CSV
+            write_to_csv_file(new_rows, self.csv_file_path, self.headers, mode='a')
+            
             logging.info(f"✅ {data_source.get_source_name()} 本次新增 {new_count} 条数据")
             logging.info(f"📊 累计已处理 {len(self.processed_ids)} 条唯一房源")
 
         except Exception as e:
             logging.exception(f"❌ 处理 {data_source.get_source_name()} 响应时发生错误: {e}")
 
-    def _push_new_records_direct(self, houses: List[Dict[str, Any]], data_source) -> None:
-        """
-        直接从房源数据推送新增记录到API
-        
-        Args:
-            houses: 房源数据列表
-            data_source: 数据源对象
-        """
+    def _push_records(self, records: List[Dict[str, Any]]) -> None:
+        """Push records to API"""
         try:
-            records = []
-            for house in houses:
-                # 获取基础详情
-                if data_source.get_base_detail_key():
-                    base_detail = house.get(data_source.get_base_detail_key(), {})
-                else:
-                    base_detail = house
-                
-                # 获取房源ID
-                field_mapping = data_source.get_field_mapping()
-                house_id_field = field_mapping.get('房源ID')
-                
-                if data_source.get_base_detail_key():
-                    house_id = base_detail.get(house_id_field) or house.get(house_id_field)
-                else:
-                    house_id = house.get(house_id_field)
-                
-                if not house_id or str(house_id) in self.processed_ids:
-                    continue
-                
-                # 构建记录
-                record = self._build_record(house, base_detail, data_source, house_id)
-                if record:
-                    records.append(record)
-            
             if not records:
-                logging.info("📭 没有需要推送的新记录")
                 return
-            
-            # 推送记录
-            result = self.push_service.push_records(records)
-            
-            if result:
-                logging.info(f"📤 推送完成: 成功 {result.success}, 失败 {result.failed}")
-                if result.has_errors():
-                    logging.warning(f"⚠️  推送失败详情: {len(result.errors)} 条错误")
-            else:
-                logging.warning("📤 推送未执行")
-                
-        except Exception as e:
-            logging.exception(f"❌ 推送数据时发生错误: {e}")
 
-    def _build_record(self, house: Dict[str, Any], base_detail: Dict[str, Any], 
-                     data_source, house_id: str) -> Dict[str, Any]:
-        """
-        构建单个房源记录
-        
-        Args:
-            house: 房源数据
-            base_detail: 基础详情
-            data_source: 数据源对象
-            house_id: 房源ID
-            
-        Returns:
-            构建的记录字典，如果构建失败则返回None
-        """
-        record = {}
-        
-        # 必填字段
-        record["数据源"] = data_source.get_source_name()
-        record["房源ID"] = str(house_id)
-        record["状态"] = self._clean_value(data_source.extract_field_value(house, base_detail, "状态")) or "在售"
-        record["小区名"] = self._clean_value(data_source.extract_field_value(house, base_detail, "小区名")) or ""
-        
-        # 室（整数）
-        room_val = self._clean_value(data_source.extract_field_value(house, base_detail, "室"))
-        try:
-            record["室"] = int(float(room_val)) if room_val else 0
-        except (ValueError, TypeError):
-            record["室"] = 0
-        
-        record["朝向"] = self._clean_value(data_source.extract_field_value(house, base_detail, "朝向")) or ""
-        record["楼层"] = self._clean_value(data_source.extract_field_value(house, base_detail, "楼层")) or ""
-        
-        # 面积（浮点数）
-        area_val = self._clean_value(data_source.extract_field_value(house, base_detail, "面积"))
-        try:
-            record["面积"] = float(area_val) if area_val else 0.0
-        except (ValueError, TypeError):
-            record["面积"] = 0.0
-        
-        # 添加可选字段
-        self._add_optional_fields(record, house, base_detail, data_source)
-        
-        # 处理状态相关字段
-        self._handle_status_specific_fields(record, house, base_detail, data_source)
-        
-        return record
-
-    def _add_optional_fields(self, record: Dict[str, Any], house: Dict[str, Any],
-                           base_detail: Dict[str, Any], data_source) -> None:
-        """添加可选字段"""
-        optional_fields = [
-            "厅", "卫", "套内面积", "物业类型", "建筑年代", "建筑结构",
-            "装修情况", "电梯", "产权性质", "产权年限", "上次交易", "供暖方式",
-            "房源描述", "城市ID", "行政区", "商圈", "图片链接"
-        ]
-        
-        for field in optional_fields:
-            val = data_source.extract_field_value(house, base_detail, field)
-            if val is not None and val != "":
-                # 特殊处理：图片链接字段（可能是列表）
-                if field == "图片链接":
-                    if isinstance(val, list):
-                        record[field] = val  # 保持列表格式
-                    else:
-                        record[field] = str(val)
-                # 特殊处理：电梯字段转布尔
-                elif field == "电梯":
-                    record[field] = str(val).lower() in ("是", "true", "1", "yes", "有")
-                # 整数字段
-                elif field in ("厅", "卫", "建筑年代", "产权年限", "城市ID"):
-                    try:
-                        record[field] = int(float(val))
-                    except (ValueError, TypeError):
-                        pass  # 忽略转换失败的
-                # 浮点数字段
-                elif field in ("套内面积", "挂牌价", "成交价"):
-                    try:
-                        record[field] = float(val)
-                    except (ValueError, TypeError):
-                        pass  # 忽略转换失败的
-                else:
-                    record[field] = str(val)
-
-    def _handle_status_specific_fields(self, record: Dict[str, Any], house: Dict[str, Any], 
-                                     base_detail: Dict[str, Any], data_source) -> None:
-        """处理状态相关字段"""
-        status = record["状态"]
-        if status == "在售":
-            price = self._clean_value(data_source.extract_field_value(house, base_detail, "挂牌价"))
-            if price:
-                try:
-                    record["挂牌价"] = float(price)
-                except (ValueError, TypeError):
-                    pass
-            
-            listed_time = self._clean_value(data_source.extract_field_value(house, base_detail, "上架时间"))
-            if listed_time:
-                parsed_date = self._parse_date(listed_time)
-                if parsed_date:
-                    record["上架时间"] = parsed_date
-        elif status == "成交":
-            deal_price = self._clean_value(data_source.extract_field_value(house, base_detail, "成交价"))
-            if deal_price:
-                try:
-                    record["成交价"] = float(deal_price)
-                except (ValueError, TypeError):
-                    pass
-            
-            deal_time = self._clean_value(data_source.extract_field_value(house, base_detail, "成交时间"))
-            if deal_time:
-                parsed_date = self._parse_date(deal_time)
-                if parsed_date:
-                    record["成交时间"] = parsed_date
-
-    def _clean_value(self, value):
-        """清理空值"""
-        if value == "" or (isinstance(value, str) and value.lower() in ("null", "none")):
-            return None
-        return value
-
-    def _parse_date(self, date_str):
-        """将日期字符串转为ISO格式"""
-        if not date_str:
-            return None
-        if isinstance(date_str, datetime):
-            return date_str.strftime("%Y-%m-%dT%H:%M:%S")
-        for fmt in ("%Y.%m.%d", "%Y-%m-%d"):
-            try:
-                dt = datetime.strptime(str(date_str), fmt)
-                return dt.strftime("%Y-%m-%dT%H:%M:%S")
-            except ValueError:
-                continue
-        return None
-
-    def _push_new_records(self, rows: List[List[str]]) -> None:
-        """
-        推送新增记录到API（从CSV行数据）
-        
-        Args:
-            rows: CSV行数据列表
-        """
-        try:
-            # 将CSV行转换为字典格式
-            records = []
-            for row in rows:
-                record = {self.headers[i]: row[i] for i in range(len(self.headers))}
-                records.append(record)
-            
-            # 推送记录
             result = self.push_service.push_records(records)
             
             if result:
