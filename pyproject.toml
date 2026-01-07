@@ -6,5 +6,6 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "mitmproxy>=12.2.0",
+    "pandas>=2.3.3",
     "requests>=2.31.0",
 ]
