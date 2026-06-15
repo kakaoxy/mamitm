@@ -48,15 +48,17 @@ class MultiChannelHouseDataAddon:
             help="API推送地址（留空使用默认）",
         )
 
+    def configure(self, options, updated):
+        """mitmproxy 标准 addon 配置钩子，保存当前上下文的 options"""
+        self._options = options
+
     def _ensure_initialized(self):
         """延迟初始化，从 mitmproxy options 获取配置"""
         if self._initialized:
             return
-        from mitmproxy.ctx import options
+        options = self._options
         self.csv_file_path = options.csv_file
         self.headers = DEFAULT_HEADERS
-        self.processed_ids = BoundedSet()
-        self.data_source_manager = DataSourceManager()
         enable_push = options.enable_push
         api_url = options.api_url if options.api_url else None
         self.push_service = DataPushService(api_url=api_url, enabled=enable_push)
