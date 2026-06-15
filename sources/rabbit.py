@@ -1,8 +1,10 @@
 import logging
 from typing import List, Dict, Any, Optional
-from interfaces import DataSource
+from base_source import BaseDataSource
+from sources.registry import register_source
 
-class RabbitDataSource:
+@register_source("网签")
+class RabbitDataSource(BaseDataSource):
     """
     兔博士(Rabbit) 数据源实现
     """

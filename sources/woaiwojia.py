@@ -1,8 +1,10 @@
 # sources/woaiwojia.py
 from typing import List, Dict, Any
 from base_source import BaseDataSource
+from sources.registry import register_source
 
 
+@register_source("我爱我家")
 class WoaiwojiaDataSource(BaseDataSource):
     """我爱我家数据源实现"""
     

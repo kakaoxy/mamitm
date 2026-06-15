@@ -2,9 +2,13 @@
 
 from typing import List, Dict, Any
 from base_source import BaseDataSource
+from sources.registry import register_source
 import logging
 
+logger = logging.getLogger(__name__)
 
+
+@register_source("贝壳")
 class BeikeDataSource(BaseDataSource):
     """贝壳（微信小程序）数据源实现 —— 严格按用户提供的字段映射"""
 
@@ -20,7 +24,7 @@ class BeikeDataSource(BaseDataSource):
                 return []
             return house_list
         except Exception as e:
-            logging.error(f"解析房源列表时出错: {e}")
+            logger.error(f"解析房源列表时出错: {e}")
             return []
 
     def get_field_mapping(self) -> Dict[str, str]:
@@ -121,7 +125,3 @@ class BeikeDataSource(BaseDataSource):
         if value is None or value == "":
             return ""
         return str(value).strip()
-
-
-# 示例日志记录配置（根据需要调整）
-logging.basicConfig(level=logging.INFO)

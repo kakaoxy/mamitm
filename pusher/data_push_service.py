@@ -3,12 +3,11 @@ import logging
 from typing import List, Dict, Any, Optional
 from pathlib import Path
 import csv
-import json
-from datetime import datetime
 
 from pusher.api_pusher import ApiPusher
 from pusher.push_result import PushResult
 from config import Config
+from services.field_converter import to_int_optional, to_float_optional, clean_value, parse_date
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +122,7 @@ class DataPushService:
         """
         try:
             # 清理空值
-            cleaned_row = {k: self._clean_value(v) for k, v in row.items()}
+            cleaned_row = {k: clean_value(v) for k, v in row.items()}
             
             # 验证必填字段
             if not self._validate_required_fields(cleaned_row):
@@ -180,10 +179,10 @@ class DataPushService:
             '房源ID': cleaned_row['房源ID'],
             '状态': status,
             '小区名': cleaned_row['小区名'],
-            '室': self._parse_int(cleaned_row['室']),
+            '室': to_int_optional(cleaned_row['室']),
             '朝向': cleaned_row['朝向'],
             '楼层': cleaned_row['楼层'],
-            '面积': self._parse_float(cleaned_row['面积']),
+            '面积': to_float_optional(cleaned_row['面积']),
         }
 
     def _add_optional_fields_to_record(self, record: Dict[str, Any], cleaned_row: Dict[str, Any]) -> None:
@@ -208,14 +207,14 @@ class DataPushService:
     def _add_status_specific_fields(self, record: Dict[str, Any], cleaned_row: Dict[str, Any], status: str) -> None:
         """添加状态特定字段"""
         if status == '在售':
-            record['挂牌价'] = self._parse_float(cleaned_row['挂牌价'])
-            record['上架时间'] = self._format_datetime(cleaned_row['上架时间'])
+            record['挂牌价'] = to_float_optional(cleaned_row['挂牌价'])
+            record['上架时间'] = parse_date(cleaned_row['上架时间']) or ''
         elif status == '成交':
-            record['成交价'] = self._parse_float(cleaned_row['成交价'])
-            record['成交时间'] = self._format_datetime(cleaned_row['成交时间'])
+            record['成交价'] = to_float_optional(cleaned_row['成交价'])
+            record['成交时间'] = parse_date(cleaned_row['成交时间']) or ''
             # 成交记录也可能有上架时间
             if cleaned_row.get('上架时间'):
-                record['上架时间'] = self._format_datetime(cleaned_row['上架时间'])
+                record['上架时间'] = parse_date(cleaned_row['上架时间']) or ''
     
     def _push_in_batches(self, records: List[Dict[str, Any]]) -> PushResult:
         """
@@ -259,79 +258,25 @@ class DataPushService:
             logger.warning(f"❌ 失败详情: {len(all_errors)} 条错误")
         
         return final_result
-    
-    def _parse_int(self, value: str) -> Optional[int]:
-        """解析整数字段"""
-        if not value or value.strip() == '':
-            return None
-        try:
-            return int(float(value))
-        except (ValueError, TypeError):
-            return None
-    
-    def _parse_float(self, value: str) -> Optional[float]:
-        """解析浮点数字段"""
-        if not value or value.strip() == '':
-            return None
-        try:
-            return float(value)
-        except (ValueError, TypeError):
-            return None
-    
-    def _parse_boolean(self, value: str) -> Optional[bool]:
-        """解析布尔字段"""
-        if not value or value.strip() == '':
-            return None
-        true_values = {"有", "是", "1", "true", "True", "TRUE", "Y", "y", "TRUE"}
-        false_values = {"无", "否", "0", "false", "False", "FALSE", "N", "n", "", "FALSE"}
-        
-        str_value = value.strip()
-        if str_value in true_values:
-            return True
-        elif str_value in false_values:
-            return False
-        else:
-            logger.warning(f"⚠️  未知的布尔值: '{value}'，设为None")
-            return None
-    
-    def _clean_value(self, value: Any) -> Optional[str]:
-        """清理CSV中的空值"""
-        if value is None:
-            return None
-        if isinstance(value, str):
-            stripped = value.strip()
-            if stripped == "" or stripped.lower() in ("null", "none"):
-                return None
-            return stripped
-        return str(value)
 
     def _add_optional_field(self, record: Dict[str, Any], field_name: str,
                            value: Any, value_type: str = 'str') -> None:
-        """
-        添加可选字段到记录中（仅当值非空时）
-        
-        Args:
-            record: 目标记录字典
-            field_name: 字段名
-            value: 字段值
-            value_type: 值类型（str/int/float）
-        """
+        """添加可选字段到记录中（仅当值非空时）"""
         if value is None or value == '':
             return
         
         try:
             if value_type == 'int':
-                parsed_value = self._parse_int(value)
+                parsed_value = to_int_optional(value)
                 if parsed_value is not None:
                     record[field_name] = parsed_value
             elif value_type == 'float':
-                parsed_value = self._parse_float(value)
+                parsed_value = to_float_optional(value)
                 if parsed_value is not None:
                     record[field_name] = parsed_value
             else:  # str
                 record[field_name] = str(value)
         except (ValueError, TypeError):
-            # 如果转换失败，跳过该字段
             pass
 
     def _parse_elevator_boolean(self, value: Any) -> bool:
@@ -344,44 +289,3 @@ class DataPushService:
         str_value = str(value).strip().lower()
         true_values = {"有", "是", "true", "1", "yes", "y"}
         return str_value in true_values
-    
-    def _format_datetime(self, value: str) -> str:
-        """
-        格式化日期时间字符串为ISO格式
-        
-        Args:
-            value: 日期时间字符串
-            
-        Returns:
-            ISO格式的日期时间字符串
-        """
-        if not value or value.strip() == '':
-            return ''
-        
-        # 如果已经是ISO格式，直接返回
-        if 'T' in value and len(value) >= 16:
-            return value
-        
-        # 尝试解析常见格式
-        formats = [
-            '%Y-%m-%d %H:%M:%S',
-            '%Y-%m-%d %H:%M',
-            '%Y.%m.%d %H:%M:%S',
-            '%Y.%m.%d %H:%M',
-            '%Y/%m/%d %H:%M:%S',
-            '%Y/%m/%d %H:%M',
-            '%Y-%m-%d',
-            '%Y.%m.%d',
-            '%Y/%m/%d',
-        ]
-        
-        for fmt in formats:
-            try:
-                dt = datetime.strptime(value.strip(), fmt)
-                return dt.strftime('%Y-%m-%dT%H:%M:%S')
-            except ValueError:
-                continue
-        
-        # 如果无法解析，返回原值（让API端处理）
-        logger.warning(f"⚠️  无法解析日期时间格式: '{value}'，使用原值")
-        return value

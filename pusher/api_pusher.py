@@ -14,6 +14,8 @@ class ApiPusher:
         self.api_key = api_key or Config.API_KEY
         self.timeout = Config.PUSH_TIMEOUT
         self.retry_times = Config.PUSH_RETRY_TIMES
+        if not self.api_key and Config.ENABLE_PUSH:
+            logger.warning("API_KEY 未配置且推送已启用，推送将返回认证失败")
         self.session = requests.Session()
         self.session.headers.update({
             "Content-Type": "application/json",

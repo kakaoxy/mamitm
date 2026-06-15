@@ -11,4 +11,7 @@ wheels/
 .venv
 *.csv
 
+# Environment variables
+.env
+
 .claude

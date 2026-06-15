@@ -1,8 +1,10 @@
 # sources/pacific.py
 from typing import List, Dict, Any
 from base_source import BaseDataSource
+from sources.registry import register_source
 
 
+@register_source("太平洋")
 class PacificDataSource(BaseDataSource):
     """太平洋数据源实现"""
     

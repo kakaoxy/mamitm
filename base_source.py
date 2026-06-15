@@ -5,8 +5,10 @@ from typing import Optional, Set, Any
 from datetime import datetime
 from interfaces import DataSource
 
+logger = logging.getLogger(__name__)
 
-class BaseDataSource(ABC):
+
+class BaseDataSource(DataSource):
     """数据源抽象基类，提供通用功能实现"""
     
     def format_floor(self, building_floor: Optional[str], total_floor: Optional[str],
@@ -32,7 +34,7 @@ class BaseDataSource(ABC):
             dt = datetime.fromtimestamp(timestamp_ms / 1000)
             return dt.strftime(format_str)
         except (ValueError, TypeError, OSError) as e:
-            logging.warning(f"⚠️ 时间戳解析失败: {value}, 错误: {e}", exc_info=True)
+            logger.warning(f"⚠️ 时间戳解析失败: {value}, 错误: {e}", exc_info=True)
             return str(value) if value else ""
     
     def normalize_boolean_field(self, value: Any, true_values: Set[str] = None, 
@@ -49,5 +51,5 @@ class BaseDataSource(ABC):
         elif str_value in false_values:
             return "FALSE"
         else:
-            logging.warning(f"⚠️ 布尔字段出现未知值: '{value}'，默认设为 FALSE")
+            logger.warning(f"⚠️ 布尔字段出现未知值: '{value}'，默认设为 FALSE")
             return "FALSE"
