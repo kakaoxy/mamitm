@@ -50,6 +50,8 @@ class Config:
 
     API_PUSH_URL: str = get_env_var("API_PUSH_URL", "http://127.0.0.1:8000/api/v1/push")
 
+    API_KEY: str = get_env_var("API_KEY", "profo_9c91bb7f_568f907b618532f726d40d667436abd6")  # API密钥，与chrome.js中X-API-Key一致
+
     MAX_BATCH_SIZE: int = get_env_int("MAX_BATCH_SIZE", 1000)  # 单次推送上限
 
     PUSH_TIMEOUT: int = get_env_int("PUSH_TIMEOUT", 30)  # 推送超时时间（秒）

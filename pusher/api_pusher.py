@@ -9,8 +9,9 @@ from typing import List, Dict, Any, Optional
 logger = logging.getLogger(__name__)
 
 class ApiPusher:
-    def __init__(self, api_url: str = None):
+    def __init__(self, api_url: str = None, api_key: str = None):
         self.api_url = api_url or Config.API_PUSH_URL
+        self.api_key = api_key or Config.API_KEY
         self.timeout = Config.PUSH_TIMEOUT
         self.retry_times = Config.PUSH_RETRY_TIMES
         self.session = requests.Session()
@@ -18,11 +19,30 @@ class ApiPusher:
             "Content-Type": "application/json",
             "User-Agent": "MultiChannelHouseDataCrawler/1.0"
         })
+        if self.api_key:
+            self.session.headers.update({
+                "X-API-Key": self.api_key
+            })
+
+    def _validate_api_key(self) -> bool:
+        """验证API密钥是否已配置且有效"""
+        if not self.api_key:
+            logger.error("🔑 API密钥未配置，请在环境变量API_KEY或构造参数中设置")
+            return False
+        if not self.api_key.strip():
+            logger.error("🔑 API密钥为空，请检查配置")
+            return False
+        return True
 
     def push_batch(self, records: List[Dict[str, Any]]) -> PushResult:
         if not records:
             logger.debug("📭 没有记录需要推送")
             return PushResult(0, 0, 0, [])
+
+        if not self._validate_api_key():
+            error_msg = "API密钥未配置或无效，推送已中止"
+            logger.error(f"🚫 {error_msg}")
+            return self._create_all_failed_result(len(records), records, error_msg)
 
         total = len(records)
         logger.info(f"📤 准备推送 {total} 条记录到 {self.api_url}")
@@ -38,6 +58,8 @@ class ApiPusher:
 
             if response.status_code == 200:
                 return self._parse_success_response(response, total)
+            elif response.status_code in (401, 403):
+                return self._parse_auth_error_response(response, total, records)
             else:
                 return self._parse_error_response(response, total, records)
 
@@ -131,26 +153,73 @@ class ApiPusher:
             logger.exception(f"💥 解析响应JSON失败: {e}")
             return self._create_all_failed_result(total, [], f"响应解析失败: {str(e)}")
 
-    def _parse_error_response(self, response: requests.Response, total: int, records: List[Dict[str, Any]]) -> PushResult:
-        """
-        解析错误响应
-        
-        Args:
-            response: HTTP响应
-            total: 总记录数
-            records: 原始记录
-            
-        Returns:
-            PushResult
-        """
-        error_msg = f"HTTP {response.status_code}"
-        try:
-            error_detail = response.json().get("error", {}).get("message", response.text)
-            error_msg += f": {error_detail}"
-        except Exception:
-            error_msg += f": {response.text}"
-        
-        logger.error(f"❌ 推送失败: {error_msg}")
+    def _parse_auth_error_response(self, response: requests.Response, total: int, records: List[Dict[str, Any]]) -> PushResult:
+        """
+        解析认证失败响应（401/403）
+
+        Args:
+            response: HTTP响应
+            total: 总记录数
+            records: 原始记录
+
+        Returns:
+            PushResult
+        """
+        status_code = response.status_code
+        if status_code == 401:
+            error_msg = "API密钥认证失败（401 Unauthorized）"
+        else:
+            error_msg = "API密钥无权限访问（403 Forbidden）"
+
+        try:
+            error_detail = response.json().get("detail", response.json().get("error", {}).get("message", response.text))
+            error_msg += f": {error_detail}"
+        except Exception:
+            error_msg += f": {response.text}"
+
+        logger.error(f"🔐 {error_msg}")
+        return self._create_all_failed_result(total, records, error_msg)
+
+    def _parse_error_response(self, response: requests.Response, total: int, records: List[Dict[str, Any]]) -> PushResult:
+
+        """
+
+        解析错误响应
+
+        
+
+        Args:
+
+            response: HTTP响应
+
+            total: 总记录数
+
+            records: 原始记录
+
+            
+
+        Returns:
+
+            PushResult
+
+        """
+
+        error_msg = f"HTTP {response.status_code}"
+
+        try:
+
+            error_detail = response.json().get("error", {}).get("message", response.text)
+
+            error_msg += f": {error_detail}"
+
+        except Exception:
+
+            error_msg += f": {response.text}"
+
+        
+
+        logger.error(f"❌ 推送失败: {error_msg}")
+
         return self._create_all_failed_result(total, records, error_msg)
 
     def _create_all_failed_result(self, total: int, records: List[Dict[str, Any]], reason: str) -> PushResult:
