@@ -11,6 +11,7 @@ from utils import DEFAULT_HEADERS, BoundedSet, BufferedCsvWriter
 from pusher.data_push_service import DataPushService
 from pusher.async_push_worker import AsyncPushWorker
 from services.house_service import HouseService
+from mitmproxy import ctx
 
 logger = logging.getLogger(__name__)
 
@@ -49,15 +50,15 @@ class MultiChannelHouseDataAddon:
             help="API推送地址（留空使用默认）",
         )
 
-    def configure(self, options, updated):
-        """mitmproxy 标准 addon 配置钩子，保存当前上下文的 options"""
-        self._options = options
+    def configure(self, options, updated=None):
+        """mitmproxy 标准 addon 配置钩子"""
+        pass
 
     def _ensure_initialized(self):
         """延迟初始化，从 mitmproxy options 获取配置"""
         if self._initialized:
             return
-        options = self._options
+        options = ctx.options
         self.csv_file_path = options.csv_file
         self.headers = DEFAULT_HEADERS
         enable_push = options.enable_push
