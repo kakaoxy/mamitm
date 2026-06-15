@@ -47,6 +47,9 @@ class RabbitDataSource(BaseDataSource):
         elif header == "室":
             return house.get("roomInfo")
         elif header == "面积":
+            calculated_area = self._calculate_area(house)
+            if calculated_area is not None:
+                return calculated_area
             return house.get("bargainArea")
         elif header == "成交价":
             val = house.get("contractRealPrice")
@@ -88,6 +91,50 @@ class RabbitDataSource(BaseDataSource):
                 district += "区"
             return district
         return ""
+
+    def _get_unit_price(self, house: Dict) -> Optional[float]:
+        """从 dealTag 或 evalTag 中提取 dealOrEvalSinPrice 作为单价。"""
+        deal_tag = house.get("dealTag")
+        if isinstance(deal_tag, dict):
+            val = deal_tag.get("dealOrEvalSinPrice")
+            if val is not None and val != "":
+                try:
+                    return float(val)
+                except (ValueError, TypeError):
+                    pass
+
+        eval_tag = house.get("evalTag")
+        if isinstance(eval_tag, dict):
+            val = eval_tag.get("dealOrEvalSinPrice")
+            if val is not None and val != "":
+                try:
+                    return float(val)
+                except (ValueError, TypeError):
+                    pass
+
+        return None
+
+    def _calculate_area(self, house: Dict) -> Optional[str]:
+        """
+        使用公式 面积 = 总价 / 单价 计算精确面积，保留2位小数。
+        注意：contractRealPrice 单位为万，单价单位为元/平，因此计算时需将总价转换为元。
+        """
+        total_price_raw = house.get("contractRealPrice")
+        if total_price_raw is None or total_price_raw == "":
+            return None
+
+        unit_price = self._get_unit_price(house)
+        if unit_price is None or unit_price == 0:
+            return None
+
+        try:
+            total_price = float(total_price_raw)
+            if total_price <= 0:
+                return None
+            area = (total_price * 10000) / unit_price
+            return f"{area:.2f}"
+        except (ValueError, TypeError, ZeroDivisionError):
+            return None
 
     def _parse_biz_circle(self, district_plate: str) -> str:
         """

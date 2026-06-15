@@ -23,6 +23,7 @@ class TestRabbitDataSource(unittest.TestCase):
                         "agentName": " ",
                         "dealTime": "2025.12.19",
                         "contractRealPrice": "150",
+                        "dealTag": {"dealOrEvalSinPrice": "23809.52"},
                         "floorTag": "中楼层"
                     },
                     {
@@ -45,7 +46,7 @@ class TestRabbitDataSource(unittest.TestCase):
         self.assertEqual(self.source.extract_field_value(house, base_detail, "状态"), "成交")
         self.assertEqual(self.source.extract_field_value(house, base_detail, "小区名"), "共康四村")
         self.assertEqual(self.source.extract_field_value(house, base_detail, "室"), "2")
-        self.assertEqual(self.source.extract_field_value(house, base_detail, "面积"), "63")
+        self.assertEqual(self.source.extract_field_value(house, base_detail, "面积"), "63.00")
         self.assertEqual(self.source.extract_field_value(house, base_detail, "成交价"), "150")
         self.assertEqual(self.source.extract_field_value(house, base_detail, "成交时间"), "2025.12.19")
         self.assertEqual(self.source.extract_field_value(house, base_detail, "行政区"), "闸北区")
@@ -55,6 +56,71 @@ class TestRabbitDataSource(unittest.TestCase):
     def test_agent_name_extraction(self):
         house = {"agentName": "菁英"}
         self.assertEqual(self.source.extract_field_value(house, {}, "房源描述"), "中介公司: 菁英")
+
+    def test_area_fallback_when_unit_price_missing(self):
+        """缺少单价时，应回退到原始的 bargainArea"""
+        house = {
+            "contractRealPrice": "150",
+            "bargainArea": "63"
+        }
+        self.assertEqual(self.source.extract_field_value(house, {}, "面积"), "63")
+
+    def test_area_fallback_when_unit_price_invalid(self):
+        """单价无效时，应回退到原始的 bargainArea"""
+        house = {
+            "contractRealPrice": "150",
+            "dealTag": {"dealOrEvalSinPrice": "invalid"},
+            "bargainArea": "63"
+        }
+        self.assertEqual(self.source.extract_field_value(house, {}, "面积"), "63")
+
+    def test_area_fallback_when_unit_price_zero(self):
+        """单价为0时，应回退到原始的 bargainArea"""
+        house = {
+            "contractRealPrice": "150",
+            "dealTag": {"dealOrEvalSinPrice": "0"},
+            "bargainArea": "63"
+        }
+        self.assertEqual(self.source.extract_field_value(house, {}, "面积"), "63")
+
+    def test_area_fallback_when_total_price_missing(self):
+        """缺少总价时，应回退到原始的 bargainArea"""
+        house = {
+            "dealTag": {"dealOrEvalSinPrice": "23809.52"},
+            "bargainArea": "63"
+        }
+        self.assertEqual(self.source.extract_field_value(house, {}, "面积"), "63")
+
+    def test_area_calculation_with_deal_tag(self):
+        """使用 dealTag.dealOrEvalSinPrice 计算面积"""
+        house = {
+            "contractRealPrice": "163",
+            "bargainArea": "53",
+            "dealTag": {"dealOrEvalSinPrice": "30812"}
+        }
+        # (163 * 10000) / 30812 = 52.90...
+        self.assertEqual(self.source.extract_field_value(house, {}, "面积"), "52.90")
+
+    def test_area_calculation_with_eval_tag_fallback(self):
+        """dealTag 缺失时，使用 evalTag.dealOrEvalSinPrice 计算面积"""
+        house = {
+            "contractRealPrice": "163",
+            "bargainArea": "53",
+            "evalTag": {"dealOrEvalSinPrice": "43523"}
+        }
+        # (163 * 10000) / 43523 = 37.45...
+        self.assertEqual(self.source.extract_field_value(house, {}, "面积"), "37.45")
+
+    def test_deal_tag_priority_over_eval_tag(self):
+        """dealTag 和 evalTag 同时存在时，优先使用 dealTag"""
+        house = {
+            "contractRealPrice": "163",
+            "bargainArea": "53",
+            "dealTag": {"dealOrEvalSinPrice": "30812"},
+            "evalTag": {"dealOrEvalSinPrice": "43523"}
+        }
+        # (163 * 10000) / 30812 = 52.90...
+        self.assertEqual(self.source.extract_field_value(house, {}, "面积"), "52.90")
 
 if __name__ == '__main__':
     unittest.main()
