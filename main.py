@@ -25,6 +25,7 @@ class MultiChannelHouseDataAddon:
         self.push_worker: Optional[AsyncPushWorker] = None
         self.house_service = HouseService(self.headers)
         self.csv_writer: Optional[BufferedCsvWriter] = None
+        self._options = None
         self._initialized = False
 
     def load(self, loader):
