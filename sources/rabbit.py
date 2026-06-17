@@ -62,9 +62,14 @@ class RabbitDataSource(BaseDataSource):
         elif header == "楼层":
             return house.get("floorTag")
         elif header == "房源描述":
-            # User example mapping agentName to listing_remarks
+            parts = []
+            building = house.get("building", "")
+            if building and str(building).strip():
+                parts.append(f"楼栋号: {building}")
             agent_name = house.get("agentName", "")
-            return f"中介公司: {agent_name}" if agent_name and agent_name.strip() else ""
+            if agent_name and str(agent_name).strip():
+                parts.append(f"中介公司: {agent_name}")
+            return " | ".join(parts) if parts else ""
         elif header == "城市ID":
             return house.get("cityId")
         elif header == "行政区":

@@ -57,6 +57,21 @@ class TestRabbitDataSource(unittest.TestCase):
         house = {"agentName": "菁英"}
         self.assertEqual(self.source.extract_field_value(house, {}, "房源描述"), "中介公司: 菁英")
 
+    def test_building_and_agent_name_extraction(self):
+        """楼栋号和中介公司同时存在时"""
+        house = {"building": "283", "agentName": "菁英"}
+        self.assertEqual(self.source.extract_field_value(house, {}, "房源描述"), "楼栋号: 283 | 中介公司: 菁英")
+
+    def test_building_only_extraction(self):
+        """仅存在楼栋号时"""
+        house = {"building": "283"}
+        self.assertEqual(self.source.extract_field_value(house, {}, "房源描述"), "楼栋号: 283")
+
+    def test_building_with_empty_agent_name(self):
+        """楼栋号存在但中介公司为空/空白时"""
+        house = {"building": "283", "agentName": " "}
+        self.assertEqual(self.source.extract_field_value(house, {}, "房源描述"), "楼栋号: 283")
+
     def test_area_fallback_when_unit_price_missing(self):
         """缺少单价时，应回退到原始的 bargainArea"""
         house = {
