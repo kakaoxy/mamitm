@@ -219,44 +219,50 @@ class DataPushService:
     def _push_in_batches(self, records: List[Dict[str, Any]]) -> PushResult:
         """
         分批推送记录
-        
+
         Args:
             records: 要推送的记录列表
-            
+
         Returns:
-            PushResult
+            PushResult（含 failed_records，供上层跨批次重试）
         """
         total = len(records)
         all_errors = []
+        all_failed_records: List[Dict[str, Any]] = []
         total_success = 0
         total_failed = 0
-        
+
         logger.info(f"📤 准备分批推送 {total} 条记录（每批 {self.batch_size} 条）")
-        
+
         for i in range(0, total, self.batch_size):
             batch = records[i:i + self.batch_size]
             batch_num = i // self.batch_size + 1
             batch_size = len(batch)
-            
+
             logger.info(f"📦 推送第 {batch_num} 批，共 {batch_size} 条记录")
-            
+
             result = self.api_pusher.push_batch(batch)
-            
+
             total_success += result.success
             total_failed += result.failed
             all_errors.extend(result.errors)
-            
+            all_failed_records.extend(result.failed_records)
+
             if result.has_errors():
                 logger.warning(f"⚠️  第 {batch_num} 批推送完成: 成功 {result.success}, 失败 {result.failed}")
             else:
                 logger.info(f"✅ 第 {batch_num} 批推送完成: 成功 {result.success}, 失败 {result.failed}")
-        
-        final_result = PushResult(total, total_success, total_failed, all_errors)
-        
-        logger.info(f"🎉 推送完成总结: 总计 {total}, 成功 {total_success}, 失败 {total_failed}")
+
+        final_result = PushResult(
+            total, total_success, total_failed, all_errors,
+            failed_records=all_failed_records,
+        )
+
+        # 注意：这里的总计仅为本批入队数据，跨批累计统计由 AsyncPushWorker 维护。
+        logger.info(f"📦 本批推送完成: 总计 {total}, 成功 {total_success}, 失败 {total_failed}")
         if final_result.has_errors():
-            logger.warning(f"❌ 失败详情: {len(all_errors)} 条错误")
-        
+            logger.warning(f"❌ 本批失败详情: {len(all_errors)} 条错误（已暂存待重试）")
+
         return final_result
 
     def _add_optional_field(self, record: Dict[str, Any], field_name: str,

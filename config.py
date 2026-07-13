@@ -59,7 +59,9 @@ class Config:
 
     PUSH_TIMEOUT: int = get_env_int("PUSH_TIMEOUT", 30)  # 推送超时时间（秒）
 
-    PUSH_RETRY_TIMES: int = get_env_int("PUSH_RETRY_TIMES", 3)  # 推送重试次数
+    PUSH_RETRY_TIMES: int = get_env_int("PUSH_RETRY_TIMES", 3)  # 推送重试次数（单次HTTP请求级别）
+
+    BATCH_RETRY_TIMES: int = get_env_int("BATCH_RETRY_TIMES", 3)  # 跨批次失败重试次数（HTTP重试耗尽后，把失败记录并入下一批再推）
     
     # 代理配置（用于推送请求）
     # PUSH_PROXY: str = get_env_var("PUSH_PROXY", "http://127.0.0.1:7897")  # 推送时使用的代理

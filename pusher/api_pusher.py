@@ -139,7 +139,7 @@ class ApiPusher:
                 return self._create_all_failed_result(total, records, error_msg)
 
             if response.status_code == 200:
-                return self._parse_success_response(response, total)
+                return self._parse_success_response(response, total, records)
             elif response.status_code in (401, 403):
                 return self._parse_auth_error_response(response, total, records)
             else:
@@ -234,32 +234,44 @@ class ApiPusher:
             logger.error(f"❌ 推送子进程输出解析失败: {e}")
             return None
 
-    def _parse_success_response(self, response: _SimpleResponse, total: int) -> PushResult:
+    def _parse_success_response(self, response: _SimpleResponse, total: int,
+                                records: List[Dict[str, Any]]) -> PushResult:
         """
         解析成功响应
 
         Args:
             response: HTTP响应
             total: 总记录数
+            records: 原始记录（用于在部分失败时回填 failed_records 供上层重试）
 
         Returns:
             PushResult
         """
         try:
             resp_json = response.json()
+            raw_errors = resp_json.get("errors", [])
             errors = [
                 PushError(
                     index=e.get("index", -1),
                     source_property_id=e.get("source_property_id", "N/A"),
                     reason=e.get("reason", "Unknown error")
                 )
-                for e in resp_json.get("errors", [])
+                for e in raw_errors
             ]
+            # 根据 errors.index 回填失败原始记录，供 AsyncPushWorker 跨批次重试。
+            # index 越界或为 -1 时跳过（防御性处理，避免服务端返回异常 index）。
+            failed_records: List[Dict[str, Any]] = []
+            for e in raw_errors:
+                idx = e.get("index", -1)
+                if isinstance(idx, int) and 0 <= idx < len(records):
+                    failed_records.append(records[idx])
+
             result = PushResult(
                 total=resp_json.get("total", total),
                 success=resp_json.get("success", 0),
                 failed=resp_json.get("failed", 0),
-                errors=errors
+                errors=errors,
+                failed_records=failed_records,
             )
             logger.info(f"✅ 推送成功: {result.success} 条, 失败: {result.failed} 条")
 
@@ -275,7 +287,7 @@ class ApiPusher:
 
         except Exception as e:
             logger.exception(f"💥 解析响应JSON失败: {e}")
-            return self._create_all_failed_result(total, [], f"响应解析失败: {str(e)}")
+            return self._create_all_failed_result(total, records, f"响应解析失败: {str(e)}")
 
     def _parse_auth_error_response(self, response: _SimpleResponse, total: int, records: List[Dict[str, Any]]) -> PushResult:
         """
@@ -343,4 +355,6 @@ class ApiPusher:
             PushError(i, rec.get("房源ID", "N/A"), reason)
             for i, rec in enumerate(records)
         ]
-        return PushResult(total, 0, total, errors)
+        # 整批失败时，原始 records 全部作为 failed_records 返回，供上层重试。
+        # 注意：401/403 认证类失败重试无意义，由上层根据 reason 判断是否重试。
+        return PushResult(total, 0, total, errors, failed_records=list(records))
