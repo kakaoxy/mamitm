@@ -43,7 +43,11 @@ class TestDataPushServiceBatchSplitting(unittest.TestCase):
         service.batch_size = 2
 
         records = [
-            {"房源ID": "1"}, {"房源ID": "2"}, {"房源ID": "3"}, {"房源ID": "4"}, {"房源ID": "5"},
+            {"房源ID": "1", "状态": "在售", "面积": 60.0, "挂牌价": 400.0},
+            {"房源ID": "2", "状态": "在售", "面积": 60.0, "挂牌价": 400.0},
+            {"房源ID": "3", "状态": "在售", "面积": 60.0, "挂牌价": 400.0},
+            {"房源ID": "4", "状态": "在售", "面积": 60.0, "挂牌价": 400.0},
+            {"房源ID": "5", "状态": "在售", "面积": 60.0, "挂牌价": 400.0},
         ]
         result = service.push_records(records)
 
@@ -260,6 +264,43 @@ class TestDataPushServiceParseElevatorBoolean(unittest.TestCase):
 
     def test_parse_elevator_string_1(self):
         self.assertTrue(self.service._parse_elevator_boolean("1"))
+
+
+class TestDataPushServiceInvalidRecordFiltering(unittest.TestCase):
+    """验证数值字段不合法的记录在推送前被剔除，避免整批被 422 拒绝"""
+
+    @patch('pusher.data_push_service.ApiPusher')
+    def test_invalid_records_filtered_before_push(self, MockApiPusher):
+        mock_pusher_instance = MagicMock()
+        mock_pusher_instance.push_batch.return_value = PushResult(1, 1, 0, [])
+        MockApiPusher.return_value = mock_pusher_instance
+
+        service = DataPushService(api_url="http://localhost:8000/api", enabled=True)
+        records = [
+            {"房源ID": "masked", "状态": "成交", "面积": 0.0, "成交价": 0.0},
+            {"房源ID": "valid", "状态": "成交", "面积": 60.0, "成交价": 400.0},
+        ]
+        result = service.push_records(records)
+
+        self.assertIsNotNone(result)
+        mock_pusher_instance.push_batch.assert_called_once()
+        pushed = mock_pusher_instance.push_batch.call_args[0][0]
+        self.assertEqual([r["房源ID"] for r in pushed], ["valid"])
+        self.assertEqual(result.total, 1)
+
+    @patch('pusher.data_push_service.ApiPusher')
+    def test_all_invalid_records_skips_request(self, MockApiPusher):
+        mock_pusher_instance = MagicMock()
+        MockApiPusher.return_value = mock_pusher_instance
+
+        service = DataPushService(api_url="http://localhost:8000/api", enabled=True)
+        result = service.push_records([
+            {"房源ID": "masked", "状态": "成交", "面积": 0.0, "成交价": "3**"},
+        ])
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result.total, 0)
+        mock_pusher_instance.push_batch.assert_not_called()
 
 
 if __name__ == "__main__":

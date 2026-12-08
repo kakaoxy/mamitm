@@ -7,7 +7,9 @@ import csv
 from pusher.api_pusher import ApiPusher
 from pusher.push_result import PushResult
 from config import Config
-from services.field_converter import to_int_optional, to_float_optional, clean_value, parse_date
+from services.field_converter import (
+    to_int_optional, to_float_optional, clean_value, parse_date, validate_push_record
+)
 
 logger = logging.getLogger(__name__)
 
@@ -226,11 +228,36 @@ class DataPushService:
         Returns:
             PushResult（含 failed_records，供上层跨批次重试）
         """
+        # 推送前兜底校验：API 要求面积/成交价/挂牌价 > 0，
+        # 单条非法记录会导致整批 422，因此先剔除再分批
+        valid_records: List[Dict[str, Any]] = []
+        skipped = 0
+        for record in records:
+            reason = validate_push_record(record)
+            if reason:
+                skipped += 1
+                if skipped <= 5:
+                    logger.warning(
+                        f"⚠️  跳过无法推送的记录 {record.get('房源ID', 'N/A')}: {reason}"
+                    )
+                continue
+            valid_records.append(record)
+
+        if skipped:
+            logger.warning(
+                f"⚠️  共跳过 {skipped} 条数值字段不合法的记录"
+                f"（面积/成交价/挂牌价 需大于 0）"
+            )
+        records = valid_records
+
         total = len(records)
         all_errors = []
         all_failed_records: List[Dict[str, Any]] = []
         total_success = 0
         total_failed = 0
+
+        if total == 0:
+            return PushResult(0, 0, 0, [])
 
         logger.info(f"📤 准备分批推送 {total} 条记录（每批 {self.batch_size} 条）")
 
