@@ -1,0 +1,10 @@
+[project]
+name = "api-demo"
+version = "0.1.0"
+description = "最小化验证按商圈和日期直连接口并导出网签成交 CSV"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "python-dotenv>=1.2.4",
+    "requests>=2.34.2",
+]
